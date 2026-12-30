@@ -14,6 +14,8 @@ export type KindlePreset = keyof typeof KINDLE_PRESETS;
 export type DownloadFormat = "pdf" | "cbz" | "kindle-pdf";
 export type DownloadOptions = {
   format: DownloadFormat;
+  /** Concurrent source requests; bounded to protect browser memory. */
+  parallel: number;
   kindle: {
     preset: KindlePreset;
     grayscale: boolean;
@@ -44,6 +46,7 @@ type ExportRequest = {
   images: string[];
   referer: string;
   panels?: ExportPanel[];
+  concurrency?: number;
   title: string;
   chapter: string;
   signal: AbortSignal;
@@ -56,6 +59,40 @@ const safeFilename = (value: string) => value.replace(/[<>:"/\\|?*\x00-\x1f]/g, 
 const panelSources = (request: ExportRequest): ExportPanel[] => request.panels ?? request.images.map((url) => ({ url, referer: request.referer }));
 const assertActive = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException("Download cancelled", "AbortError"); };
 const yieldToBrowser = () => new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+const requestLimit = (value?: number) => Number.isFinite(value) ? Math.max(1, Math.min(8, Math.round(value || 4))) : 4;
+
+/**
+ * Starts a bounded number of requests ahead, but always yields results in the
+ * original panel order. Rejected promises are observed immediately to avoid
+ * unhandled rejections when a sibling request fails or the user cancels.
+ */
+async function* orderedPrefetch<T, R>(items: readonly T[], worker: (item: T, index: number) => Promise<R>, concurrency = 4): AsyncGenerator<R> {
+  const limit = requestLimit(concurrency);
+  const pending = new Map<number, Promise<R>>();
+  let nextToFetch = 0;
+  const fill = () => {
+    while (nextToFetch < items.length && pending.size < limit) {
+      const index = nextToFetch;
+      nextToFetch += 1;
+      const promise = worker(items[index], index);
+      promise.catch(() => undefined);
+      pending.set(index, promise);
+    }
+  };
+  fill();
+  try {
+    for (let index = 0; index < items.length; index += 1) {
+      const promise = pending.get(index);
+      if (!promise) throw new Error("The download pipeline lost a queued panel. Please retry.");
+      const value = await promise;
+      pending.delete(index);
+      fill();
+      yield value;
+    }
+  } finally {
+    pending.clear();
+  }
+}
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -91,14 +128,18 @@ export async function saveChapterAsCbz(request: ExportRequest) {
   const { title, chapter, signal, onProgress } = request;
   const sources = panelSources(request);
   const { downloadZip } = await import("client-zip");
-  let completed = 0;
   async function* files() {
-    for (let index = 0; index < sources.length; index += 1) {
+    let index = 0;
+    const responses = orderedPrefetch(
+      sources,
+      (source, panelIndex) => fetchPanel(source.url, source.referer, signal, panelIndex),
+      request.concurrency,
+    );
+    for await (const response of responses) {
       const source = sources[index];
-      const response = await fetchPanel(source.url, source.referer, signal, index);
       if (!response.body) throw new Error(`Panel ${index + 1} had an empty response.`);
       const contentType = response.headers.get("content-type") || "image/jpeg";
-      completed += 1;
+      const completed = index + 1;
       onProgress({
         completed,
         total: sources.length,
@@ -106,12 +147,13 @@ export async function saveChapterAsCbz(request: ExportRequest) {
         phase: "exporting",
         currentChapter: source.chapterIndex === undefined ? undefined : source.chapterIndex + 1,
       });
-      const baseName = source.archiveName ?? String(index + 1).padStart(3, "0");
+      const baseName = source.archiveName ?? String(completed).padStart(3, "0");
       yield {
         name: `${baseName}.${imageExtension(contentType)}`,
         input: response.body,
         lastModified: new Date(),
       };
+      index += 1;
       await yieldToBrowser();
     }
   }
@@ -171,12 +213,16 @@ export async function saveChapterAsPdf(request: ExportRequest) {
   pdf.setProducer("CholeyManhwa PDF exporter");
   pdf.setSubject("One source panel per PDF page");
 
-  for (let index = 0; index < sources.length; index += 1) {
+  let index = 0;
+  const blobs = orderedPrefetch(
+    sources,
+    async (source, panelIndex) => (await fetchPanel(source.url, source.referer, signal, panelIndex)).blob(),
+    request.concurrency,
+  );
+  for await (const blob of blobs) {
     assertActive(signal);
     const source = sources[index];
     onProgress({ completed: index, total: sources.length, message: `Rendering panel ${index + 1} of ${sources.length}`, phase: "exporting", currentChapter: source.chapterIndex === undefined ? undefined : source.chapterIndex + 1 });
-    const response = await fetchPanel(source.url, source.referer, signal, index);
-    const blob = await response.blob();
     let bytes = new Uint8Array(await blob.arrayBuffer());
     let embedded;
     if (isJpeg(bytes)) {
@@ -193,6 +239,7 @@ export async function saveChapterAsPdf(request: ExportRequest) {
     const page = pdf.addPage([width, height]);
     page.drawImage(embedded, { x: 0, y: 0, width, height });
     onProgress({ completed: index + 1, total: sources.length, message: `Added page ${index + 1} of ${sources.length}`, outputPages: index + 1, phase: "exporting", currentChapter: source.chapterIndex === undefined ? undefined : source.chapterIndex + 1 });
+    index += 1;
     await yieldToBrowser();
   }
 
@@ -288,14 +335,19 @@ export async function saveChapterAsKindlePdf(request: ExportRequest & { options:
   pdf.setSubject(`${preset.detail}, ${options.grayscale ? "grayscale" : "color"}, ${options.rightToLeft ? "right-to-left" : "left-to-right"}`);
   let outputPages = 0;
 
-  for (let index = 0; index < sources.length; index += 1) {
+  let index = 0;
+  const blobs = orderedPrefetch(
+    sources,
+    async (source, panelIndex) => (await fetchPanel(source.url, source.referer, signal, panelIndex)).blob(),
+    request.concurrency,
+  );
+  for await (const blob of blobs) {
     assertActive(signal);
     const source = sources[index];
     onProgress({ completed: index, total: sources.length, message: `Converting panel ${index + 1} of ${sources.length}`, outputPages, phase: "exporting", currentChapter: source.chapterIndex === undefined ? undefined : source.chapterIndex + 1 });
-    const response = await fetchPanel(source.url, source.referer, signal, index);
-    const blob = await response.blob();
     outputPages += await renderKindlePages(pdf, blob, preset, options, signal);
     onProgress({ completed: index + 1, total: sources.length, message: `Converted ${index + 1} of ${sources.length} panels`, outputPages, phase: "exporting", currentChapter: source.chapterIndex === undefined ? undefined : source.chapterIndex + 1 });
+    index += 1;
   }
 
   assertActive(signal);
@@ -306,9 +358,10 @@ export async function saveChapterAsKindlePdf(request: ExportRequest & { options:
 }
 
 export async function downloadChapter(request: ExportRequest & { options: DownloadOptions }) {
-  if (request.options.format === "cbz") return saveChapterAsCbz(request);
-  if (request.options.format === "pdf") return saveChapterAsPdf(request);
-  return saveChapterAsKindlePdf({ ...request, options: request.options.kindle });
+  const optimized = { ...request, concurrency: requestLimit(request.options.parallel) };
+  if (request.options.format === "cbz") return saveChapterAsCbz(optimized);
+  if (request.options.format === "pdf") return saveChapterAsPdf(optimized);
+  return saveChapterAsKindlePdf({ ...optimized, options: request.options.kindle });
 }
 
 export async function downloadSeriesChapters({ title, chapters, options, signal, onProgress }: {
@@ -322,39 +375,44 @@ export async function downloadSeriesChapters({ title, chapters, options, signal,
   const panels: ExportPanel[] = [];
   const images: string[] = [];
 
-  // Discover panel URLs one chapter at a time. Image bytes are not fetched until
-  // the selected chapters have all been validated, avoiding partial output files.
-  for (let chapterIndex = 0; chapterIndex < chapters.length; chapterIndex += 1) {
+  // Index a few chapter pages concurrently, but flatten the results in reading
+  // order. Image bytes still wait until every selected chapter is validated.
+  const indexingConnections = Math.min(4, requestLimit(options.parallel));
+  onProgress({
+    completed: 0,
+    total: chapters.length,
+    phase: "preparing",
+    totalChapters: chapters.length,
+    message: `Indexing ${chapters.length} chapter${chapters.length === 1 ? "" : "s"} with ${indexingConnections} parallel connection${indexingConnections === 1 ? "" : "s"}`,
+  });
+  const discovered = orderedPrefetch(chapters, async (chapter, chapterIndex) => {
     assertActive(signal);
-    const chapter = chapters[chapterIndex];
-    onProgress({
-      completed: chapterIndex,
-      total: chapters.length,
-      phase: "preparing",
-      currentChapter: chapterIndex + 1,
-      totalChapters: chapters.length,
-      message: `Indexing ${chapter.name} · ${chapterIndex + 1} of ${chapters.length}`,
-    });
     const response = await fetch(`/api/chapter?${new URLSearchParams({ url: chapter.url }).toString()}`, { signal });
     const data = await response.json().catch(() => ({})) as { error?: string; images?: string[]; chapterUrl?: string };
     if (!response.ok) throw new Error(`${chapter.name}: ${data.error || "could not be prepared."}`);
     if (!data.images?.length) throw new Error(`${chapter.name}: no readable panels were found.`);
-    data.images.forEach((url, panelIndex) => {
+    return { chapter, chapterIndex, images: data.images, chapterUrl: data.chapterUrl || chapter.url };
+  }, indexingConnections);
+
+  let completedChapters = 0;
+  for await (const result of discovered) {
+    result.images.forEach((url, panelIndex) => {
       images.push(url);
       panels.push({
         url,
-        referer: data.chapterUrl || chapter.url,
-        chapterIndex,
-        archiveName: `${String(chapterIndex + 1).padStart(3, "0")} - ${safeFilename(chapter.name)}/${String(panelIndex + 1).padStart(3, "0")}`,
+        referer: result.chapterUrl,
+        chapterIndex: result.chapterIndex,
+        archiveName: `${String(result.chapterIndex + 1).padStart(3, "0")} - ${safeFilename(result.chapter.name)}/${String(panelIndex + 1).padStart(3, "0")}`,
       });
     });
+    completedChapters += 1;
     onProgress({
-      completed: chapterIndex + 1,
+      completed: completedChapters,
       total: chapters.length,
       phase: "preparing",
-      currentChapter: chapterIndex + 1,
+      currentChapter: result.chapterIndex + 1,
       totalChapters: chapters.length,
-      message: `Indexed ${chapterIndex + 1} of ${chapters.length} chapters · ${panels.length} panels found`,
+      message: `Indexed ${completedChapters} of ${chapters.length} chapters · ${panels.length} panels found`,
     });
     await yieldToBrowser();
   }

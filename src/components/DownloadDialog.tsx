@@ -7,6 +7,7 @@ import { KINDLE_PRESETS, type DownloadFormat, type DownloadOptions, type ExportP
 
 const DEFAULT_OPTIONS: DownloadOptions = {
   format: "pdf",
+  parallel: 4,
   kindle: { preset: "paperwhite-11", grayscale: true, rightToLeft: true, splitSpreads: true, sliceStrips: true, quality: .85 },
 };
 
@@ -91,6 +92,11 @@ export function DownloadDialog({ title, chapter, panelCount, busy, onClose, onDo
             </div>
           </motion.div>}
         </AnimatePresence>
+
+        <div className="download-performance">
+          <label className="download-field">Download speed<select disabled={Boolean(busy)} value={options.parallel} onChange={(event) => setOptions((current) => ({ ...current, parallel: Number(event.target.value) }))}><option value={2}>Saver · 2 panels at once</option><option value={4}>Balanced · 4 panels at once</option><option value={6}>Fast · 6 panels at once</option></select></label>
+          <p>Parallel prefetch overlaps source requests with file rendering. Faster mode uses more bandwidth and temporary memory; source limits can still affect speed.</p>
+        </div>
 
         {busy ? <div className="download-busy" aria-live="polite">
           <div className="download-busy-label"><span><LoaderCircle size={14} className="animate-spin" /> {busy.message}</span><strong>{Math.round(progress)}%</strong></div>
