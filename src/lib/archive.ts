@@ -12,8 +12,11 @@ export const KINDLE_PRESETS = {
 
 export type KindlePreset = keyof typeof KINDLE_PRESETS;
 export type DownloadFormat = "pdf" | "cbz" | "kindle-pdf";
+export type FilePackaging = "combined" | "separate";
 export type DownloadOptions = {
   format: DownloadFormat;
+  /** Multi-chapter exports can be merged or saved as one file per chapter. */
+  packaging: FilePackaging;
   /** Concurrent source requests; bounded to protect browser memory. */
   parallel: number;
   kindle: {
@@ -396,6 +399,54 @@ export async function downloadSeriesChapters({ title, chapters, options, signal,
 
   let completedChapters = 0;
   for await (const result of discovered) {
+    if (options.packaging === "separate") {
+      // One file at a time: bytes and panels can be released before moving to
+      // the next chapter. Each format uses its real single-chapter exporter.
+      const fileLabel = options.format === "cbz" ? "CBZ" : options.format === "kindle-pdf" ? "Kindle PDF" : "PDF";
+      onProgress({
+        completed: 0,
+        total: result.images.length,
+        phase: "exporting",
+        currentChapter: result.chapterIndex + 1,
+        totalChapters: chapters.length,
+        message: `Starting separate ${fileLabel} ${result.chapterIndex + 1} of ${chapters.length} · ${result.chapter.name}`,
+      });
+      const singleRequest = {
+        images: result.images,
+        referer: result.chapterUrl,
+        title,
+        chapter: result.chapter.name,
+        signal,
+        concurrency: requestLimit(options.parallel),
+        onProgress: (progress: ExportProgress) => onProgress({
+          ...progress,
+          phase: "exporting" as const,
+          currentChapter: result.chapterIndex + 1,
+          totalChapters: chapters.length,
+          message: `${fileLabel} ${result.chapterIndex + 1}/${chapters.length} · ${progress.message}`,
+        }),
+      };
+      if (options.format === "cbz") {
+        await saveChapterAsCbz(singleRequest);
+      } else if (options.format === "kindle-pdf") {
+        await saveChapterAsKindlePdf({ ...singleRequest, options: options.kindle });
+      } else {
+        await saveChapterAsPdf(singleRequest);
+      }
+      completedChapters += 1;
+      onProgress({
+        completed: completedChapters,
+        total: chapters.length,
+        phase: "exporting",
+        currentChapter: result.chapterIndex + 1,
+        totalChapters: chapters.length,
+        outputPages: result.images.length,
+        message: `Saved separate ${fileLabel} ${completedChapters} of ${chapters.length} · ${result.chapter.name}`,
+      });
+      await yieldToBrowser();
+      continue;
+    }
+
     result.images.forEach((url, panelIndex) => {
       images.push(url);
       panels.push({
@@ -416,6 +467,8 @@ export async function downloadSeriesChapters({ title, chapters, options, signal,
     });
     await yieldToBrowser();
   }
+
+  if (options.packaging === "separate") return;
 
   const chapterLabel = chapters.length === 1 ? chapters[0].name : `${chapters[0].name} to ${chapters[chapters.length - 1].name}`;
   await downloadChapter({

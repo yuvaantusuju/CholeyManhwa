@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Archive, Check, Download, FileText, LoaderCircle, Search, Square, Tablet, X } from "lucide-react";
+import { Archive, Check, Download, Files, FileText, LoaderCircle, Search, Square, Tablet, X } from "lucide-react";
 import { KINDLE_PRESETS, type DownloadFormat, type DownloadOptions, type ExportProgress, type KindlePreset } from "@/lib/archive";
 import type { Chapter } from "@/lib/types";
 
 const DEFAULT_OPTIONS: DownloadOptions = {
   format: "pdf",
+  packaging: "combined",
   parallel: 4,
   kindle: { preset: "paperwhite-11", grayscale: true, rightToLeft: true, splitSpreads: true, sliceStrips: true, quality: .85 },
 };
@@ -61,6 +62,9 @@ export function SeriesDownloadDialog({ title, chapters, busy, onClose, onDownloa
   const visible = useMemo(() => chapters.map((chapter, index) => ({ chapter, index })).filter(({ chapter }) => `${chapter.name} ${chapter.number ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())).reverse(), [chapters, query]);
   const progress = busy ? Math.min(100, (busy.completed / Math.max(1, busy.total)) * 100) : 0;
   const preset = KINDLE_PRESETS[options.kindle.preset];
+  const fileLabel = options.format === "cbz" ? "CBZ" : options.format === "kindle-pdf" ? "Kindle PDF" : "PDF";
+  const extension = options.format === "cbz" ? "CBZ" : "PDF";
+  const separate = options.packaging === "separate";
 
   const choose = (chapterList: Chapter[]) => setSelected(new Set(chapterList.map((chapter) => chapter.url)));
   const toggleChapter = (chapter: Chapter) => {
@@ -123,6 +127,17 @@ export function SeriesDownloadDialog({ title, chapters, busy, onClose, onDownloa
               </button>)}
             </div>
 
+            <div className="pdf-packaging-options">
+              <div className="pdf-packaging-inner">
+                <span className="setting-label !text-[var(--muted)]">File packaging</span>
+                <div className="pdf-packaging-segments" role="radiogroup" aria-label="File packaging">
+                  <button role="radio" aria-checked={!separate} disabled={Boolean(busy)} className={!separate ? "active" : ""} onClick={() => setOptions((current) => ({ ...current, packaging: "combined" }))}><FileText size={15} /><span><strong>Combined {fileLabel}</strong><small>All chapters in one file</small></span></button>
+                  <button role="radio" aria-checked={separate} disabled={Boolean(busy)} className={separate ? "active" : ""} onClick={() => setOptions((current) => ({ ...current, packaging: "separate" }))}><Files size={15} /><span><strong>Chapter by chapter</strong><small>One {extension} per selected chapter</small></span></button>
+                </div>
+                <p>{separate ? `${chosen.length || 0} separate ${fileLabel} file${chosen.length === 1 ? "" : "s"} will be saved, one after another. Your browser may ask permission for multiple downloads.` : `The entire selection is merged into one ${fileLabel} in chronological reading order.`}</p>
+              </div>
+            </div>
+
             <AnimatePresence initial={false}>
               {options.format === "kindle-pdf" && <motion.div className="series-kindle-options" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
                 <div className="series-kindle-inner">
@@ -140,16 +155,16 @@ export function SeriesDownloadDialog({ title, chapters, busy, onClose, onDownloa
               <label className="download-field">Download speed<select disabled={Boolean(busy)} value={options.parallel} onChange={(event) => setOptions((current) => ({ ...current, parallel: Number(event.target.value) }))}><option value={2}>Saver · 2 connections</option><option value={4}>Balanced · 4 connections</option><option value={6}>Fast · 6 connections</option></select></label>
               <p>Also indexes up to four chapter pages in parallel. Panels remain in the correct reading order.</p>
             </div>
-            <div className="edition-note"><strong>What you’ll get</strong><p>{options.format === "cbz" ? `One CBZ containing ${chosen.length || "your"} chapter${chosen.length === 1 ? "" : "s"}, with numbered images inside separate chapter folders.` : `One ${options.format === "kindle-pdf" ? "Kindle-ready " : ""}PDF containing every panel from the selected chapters in reading order.`}</p><p>Large selections need more time and browser memory. Export smaller batches if your device has limited storage or RAM.</p></div>
+            <div className="edition-note"><strong>What you’ll get</strong><p>{separate ? `${chosen.length || 0} individually named ${fileLabel} file${chosen.length === 1 ? "" : "s"}. Each contains one complete chapter${options.format === "cbz" ? " with flat, numbered source panels" : options.format === "kindle-pdf" ? " rendered for the selected Kindle device" : ""}; memory is released between files.` : options.format === "cbz" ? `One CBZ containing ${chosen.length || "your"} chapter${chosen.length === 1 ? "" : "s"}, with numbered images inside separate chapter folders.` : `One ${options.format === "kindle-pdf" ? "Kindle-ready " : ""}PDF containing every panel from the selected chapters in reading order.`}</p><p>Large selections need more time and browser memory. Export smaller batches if your device has limited storage or RAM.</p></div>
           </section>
         </div>
 
         {busy ? <div className="download-busy" aria-live="polite">
           <div className="download-busy-label"><span><LoaderCircle size={14} className="animate-spin" /> {busy.message}</span><strong>{Math.round(progress)}%</strong></div>
           <div className="download-progress"><motion.span animate={{ width: `${progress}%` }} /></div>
-          <div className="download-busy-meta"><span>{busy.completed} / {busy.total} {busy.phase === "preparing" ? "chapters indexed" : "panels processed"}</span>{busy.currentChapter && busy.totalChapters && busy.phase === "exporting" && <span>Chapter {busy.currentChapter} of {busy.totalChapters}</span>}{busy.outputPages !== undefined && <span>{busy.outputPages} PDF pages</span>}</div>
+          <div className="download-busy-meta"><span>{busy.completed} / {busy.total} {busy.phase === "preparing" ? "chapters indexed" : separate && busy.completed === busy.total && busy.message.startsWith("Saved separate") ? `chapter ${extension} files saved` : "panels processed"}</span>{busy.currentChapter && busy.totalChapters && busy.phase === "exporting" && <span>Chapter {busy.currentChapter} of {busy.totalChapters}</span>}{busy.outputPages !== undefined && <span>{busy.outputPages} PDF pages{separate ? " in current file" : ""}</span>}</div>
           <div className="download-dialog-actions"><button className="button button-outline" onClick={onClose}>Hide & continue</button><button className="button button-coral" onClick={onCancel}><Square size={13} /> Cancel export</button></div>
-        </div> : <div className="download-dialog-footer"><p>Every selected chapter is validated before the file is built. Nothing is saved if a chapter fails or you cancel.</p><div className="download-dialog-actions"><button className="button button-outline" onClick={onClose}>Not now</button><button className="button button-dark" disabled={!chosen.length} onClick={() => onDownload(chosen, options)}><Download size={15} /> Download {chosen.length || ""} chapter{chosen.length === 1 ? "" : "s"}</button></div></div>}
+        </div> : <div className="download-dialog-footer"><p>{separate ? "Chapters are processed in order. Files already completed stay saved if a later chapter fails or you cancel." : "Every selected chapter is validated before the combined file is built. Nothing is saved if a chapter fails or you cancel."}</p><div className="download-dialog-actions"><button className="button button-outline" onClick={onClose}>Not now</button><button className="button button-dark" disabled={!chosen.length} onClick={() => onDownload(chosen, options)}><Download size={15} /> {separate ? `Download ${chosen.length || 0} separate ${extension} file${chosen.length === 1 ? "" : "s"}` : `Download ${chosen.length || ""} chapter${chosen.length === 1 ? "" : "s"}`}</button></div></div>}
       </motion.section>
     </motion.div>
   );

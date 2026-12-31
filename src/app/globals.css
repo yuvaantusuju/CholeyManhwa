@@ -365,6 +365,17 @@ img { max-width: 100%; }
 .series-format-list strong, .series-format-list small { display: block; }
 .series-format-list strong { padding-right: 20px; font-size: 10px; }
 .series-format-list small { margin-top: 5px; color: var(--muted); font-size: 8px; line-height: 1.45; }
+.pdf-packaging-options { overflow: hidden; }
+.pdf-packaging-inner { margin-top: 11px; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-deep); }
+.pdf-packaging-inner > .setting-label { margin-bottom: 10px; }
+.pdf-packaging-segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.pdf-packaging-segments > button { display: flex; align-items: flex-start; gap: 8px; min-height: 67px; padding: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); text-align: left; cursor: pointer; }
+.pdf-packaging-segments > button.active { border-color: var(--ink); background: #e7f4c6; box-shadow: inset 0 0 0 1px var(--ink); }
+.pdf-packaging-segments svg { flex: 0 0 auto; margin-top: 1px; }
+.pdf-packaging-segments strong, .pdf-packaging-segments small { display: block; }
+.pdf-packaging-segments strong { font-size: 9px; }
+.pdf-packaging-segments small { margin-top: 5px; color: var(--muted); font-size: 7px; line-height: 1.45; }
+.pdf-packaging-inner > p { margin: 10px 0 0; color: var(--muted); font-size: 8px; line-height: 1.6; }
 .series-kindle-options { overflow: hidden; }
 .series-kindle-inner { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-deep); }
 .series-toggle { min-height: 35px; }
@@ -468,6 +479,8 @@ img { max-width: 100%; }
   .series-download-dialog .download-busy-meta { align-items: flex-start; flex-direction: column; }
   .download-performance { grid-template-columns: 1fr; gap: 9px; }
   .series-performance .download-field { grid-template-columns: 1fr; }
+  .pdf-packaging-segments { grid-template-columns: 1fr; }
+  .pdf-packaging-segments > button { min-height: 54px; }
   .picker-chapter { grid-template-columns: 18px 34px minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {

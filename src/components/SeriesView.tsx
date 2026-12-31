@@ -115,8 +115,9 @@ export function SeriesView({ url }: { url: string }) {
           setToast(progress.message);
         },
       });
-      const pageNote = options.format !== "cbz" && finalProgress.outputPages ? ` · ${finalProgress.outputPages} pages` : "";
-      setToast(`${formatLabel} saved · ${chapters.length} chapter${chapters.length === 1 ? "" : "s"}${pageNote}`);
+      const separateFiles = options.packaging === "separate";
+      const pageNote = !separateFiles && options.format !== "cbz" && finalProgress.outputPages ? ` · ${finalProgress.outputPages} pages` : "";
+      setToast(separateFiles ? `${chapters.length} separate chapter ${formatLabel} file${chapters.length === 1 ? "" : "s"} saved` : `${formatLabel} saved · ${chapters.length} chapter${chapters.length === 1 ? "" : "s"}${pageNote}`);
       setDownloadOpen(false);
     } catch (requestError) {
       const cancelled = requestError instanceof DOMException && requestError.name === "AbortError";

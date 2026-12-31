@@ -7,6 +7,7 @@ import { KINDLE_PRESETS, type DownloadFormat, type DownloadOptions, type ExportP
 
 const DEFAULT_OPTIONS: DownloadOptions = {
   format: "pdf",
+  packaging: "combined",
   parallel: 4,
   kindle: { preset: "paperwhite-11", grayscale: true, rightToLeft: true, splitSpreads: true, sliceStrips: true, quality: .85 },
 };
